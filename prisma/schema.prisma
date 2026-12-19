@@ -1,0 +1,428 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  STAFF
+  CUSTOMER
+}
+
+enum ProductKind {
+  PHONE
+  LAPTOP
+  ACCESSORY
+  COMPONENT
+  OTHER
+}
+
+enum InventoryMode {
+  PRODUCT
+  VARIANT
+}
+
+enum SerializedUnitStatus {
+  IN_STOCK
+  RESERVED
+  ASSIGNED
+  SOLD
+  RETURNED
+  DEFECTIVE
+}
+
+enum InventoryMovementKind {
+  RECEIVE
+  RESERVE
+  RELEASE
+  COMMIT
+  ADJUST
+  RETURN_RESTOCK
+  RETURN_DEFECTIVE
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  SHIPPING
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+  EXPIRED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  VIETQR
+  SHOP_WALLET
+}
+
+enum PaymentRequestKind {
+  ORDER
+  WALLET_TOPUP
+}
+
+enum PaymentRequestStatus {
+  PENDING
+  COMPLETED
+  EXPIRED
+  CANCELLED
+}
+
+enum BankTransferStatus {
+  APPLIED_ORDER
+  APPLIED_TOPUP
+  PENDING_REVIEW
+  IGNORED
+}
+
+enum WalletTransactionType {
+  TOPUP
+  PURCHASE_PAYMENT
+  REFUND
+  ADMIN_ADJUST
+}
+
+enum DiscountType {
+  FIXED
+  PERCENTAGE
+}
+
+enum ShipmentStatus {
+  READY_TO_PICK
+  PICKING
+  DELIVERING
+  DELIVERED
+  RETURNED
+  CANCELLED
+}
+
+enum ReturnRequestStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  RECEIVED
+  REFUNDED
+}
+
+model User {
+  id            String            @id @default(cuid())
+  email         String            @unique
+  passwordHash  String
+  name          String
+  phone         String?
+  address       String?
+  role          UserRole          @default(CUSTOMER)
+  isVerified    Boolean           @default(false)
+  isBlocked     Boolean           @default(false)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  permissions   StaffPermission[]
+  wallet        UserWallet?
+  orders        Order[]
+  paymentReqs   PaymentRequest[]
+  reviews       Review[]
+  returnReqs    ReturnRequest[]
+}
+
+model StaffPermission {
+  id         String   @id @default(cuid())
+  userId     String
+  permission String
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, permission])
+}
+
+model OtpCode {
+  id        String   @id @default(cuid())
+  email     String
+  codeHash  String
+  purpose   String
+  attempts  Int      @default(0)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Brand {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  slug      String    @unique
+  products  Product[]
+  createdAt DateTime  @default(now())
+}
+
+model Category {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  slug      String    @unique
+  products  Product[]
+  createdAt DateTime  @default(now())
+}
+
+model Product {
+  id                    String              @id @default(cuid())
+  name                  String
+  normalizedName        String
+  slug                  String              @unique
+  description           String?
+  price                 BigInt
+  brandId               String
+  categoryId            String
+  kind                  ProductKind         @default(OTHER)
+  inventoryMode         InventoryMode       @default(PRODUCT)
+  stock                 Int                 @default(0)
+  onHandStock           Int                 @default(0)
+  reservedStock         Int                 @default(0)
+  stockVersion          Int                 @default(0)
+  serializationRequired Boolean             @default(false)
+  weightGrams           Int                 @default(500)
+  specs                 Json?
+  isActive              Boolean             @default(true)
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  brand                 Brand               @relation(fields: [brandId], references: [id])
+  category              Category            @relation(fields: [categoryId], references: [id])
+  variants              ProductVariant[]
+  serializedUnits       SerializedUnit[]
+  movements             InventoryMovement[]
+  orderItems            OrderItem[]
+  reviews               Review[]
+}
+
+model ProductVariant {
+  id                    String               @id @default(cuid())
+  productId             String
+  sku                   String               @unique
+  optionHash            String
+  title                 String
+  color                 String?
+  size                  String?
+  price                 BigInt
+  stock                 Int                  @default(0)
+  onHandStock           Int                  @default(0)
+  reservedStock         Int                  @default(0)
+  stockVersion          Int                  @default(0)
+  serializationRequired Boolean              @default(false)
+  isActive              Boolean              @default(true)
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  product               Product              @relation(fields: [productId], references: [id], onDelete: Cascade)
+  serializedUnits       SerializedUnit[]
+  movements             InventoryMovement[]
+  orderItems            OrderItem[]
+
+  @@unique([productId, optionHash])
+}
+
+model SerializedUnit {
+  id            String               @id @default(cuid())
+  productId     String
+  variantId     String?
+  serialNumber  String               @unique
+  status        SerializedUnitStatus @default(IN_STOCK)
+  orderId       String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  product       Product              @relation(fields: [productId], references: [id])
+  variant       ProductVariant?      @relation(fields: [variantId], references: [id])
+  order         Order?               @relation(fields: [orderId], references: [id])
+}
+
+model InventoryMovement {
+  id             String                @id @default(cuid())
+  operationKey   String                @unique
+  productId      String
+  variantId      String?
+  kind           InventoryMovementKind
+  deltaOnHand    Int
+  deltaReserved  Int
+  afterAvailable Int
+  beforeVersion  Int
+  afterVersion   Int
+  referenceType  String
+  referenceId    String
+  createdAt      DateTime              @default(now())
+  product        Product               @relation(fields: [productId], references: [id])
+  variant        ProductVariant?       @relation(fields: [variantId], references: [id])
+}
+
+model Order {
+  id              String          @id @default(cuid())
+  orderCode       String          @unique
+  userId          String?
+  subtotal        BigInt
+  discountAmount  BigInt          @default(0)
+  shippingFee     BigInt          @default(0)
+  totalAmount     BigInt
+  status          OrderStatus     @default(PENDING)
+  paymentStatus   PaymentStatus   @default(UNPAID)
+  paymentMethod   PaymentMethod   @default(VIETQR)
+  couponCode      String?
+  customerName    String
+  customerPhone   String
+  customerEmail   String?
+  customerAddress String
+  districtId      Int             @default(1442)
+  wardCode        String          @default("20101")
+  note            String?
+  expiresAt       DateTime
+  confirmedAt     DateTime?
+  completedAt     DateTime?
+  cancelledAt     DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  user            User?           @relation(fields: [userId], references: [id])
+  items           OrderItem[]
+  paymentRequest  PaymentRequest?
+  bankTransfers   BankTransfer[]
+  shipment        Shipment?
+  serializedUnits SerializedUnit[]
+  returnRequests  ReturnRequest[]
+}
+
+model OrderItem {
+  id                  String          @id @default(cuid())
+  orderId             String
+  productId           String
+  variantId           String?
+  quantity            Int
+  price               BigInt
+  productName         String
+  sku                 String?
+  variantTitle        String?
+  packingLineSnapshot Json?
+  order               Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product             Product         @relation(fields: [productId], references: [id])
+  variant             ProductVariant? @relation(fields: [variantId], references: [id])
+}
+
+model PaymentRequest {
+  id          String               @id @default(cuid())
+  code        String               @unique
+  kind        PaymentRequestKind
+  status      PaymentRequestStatus @default(PENDING)
+  amount      BigInt
+  qrUrl       String
+  orderId     String?              @unique
+  userId      String?
+  expiresAt   DateTime
+  completedAt DateTime?
+  createdAt   DateTime             @default(now())
+  order       Order?               @relation(fields: [orderId], references: [id])
+  user        User?                @relation(fields: [userId], references: [id])
+}
+
+model BankTransfer {
+  id             String             @id @default(cuid())
+  fingerprint    String             @unique
+  bankTransId    String?            @unique
+  gateway        String?
+  amount         BigInt
+  description    String
+  status         BankTransferStatus
+  reviewReason   String?
+  orderId        String?
+  rawWebhookData Json?
+  createdAt      DateTime           @default(now())
+  order          Order?             @relation(fields: [orderId], references: [id])
+}
+
+model UserWallet {
+  id           String              @id @default(cuid())
+  userId       String              @unique
+  balance      BigInt              @default(0)
+  updatedAt    DateTime            @updatedAt
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+}
+
+model WalletTransaction {
+  id             String                @id @default(cuid())
+  walletId       String
+  amount         BigInt
+  type           WalletTransactionType
+  orderId        String?
+  idempotencyKey String                @unique
+  description    String
+  createdAt      DateTime              @default(now())
+  wallet         UserWallet            @relation(fields: [walletId], references: [id], onDelete: Cascade)
+}
+
+model Coupon {
+  id             String       @id @default(cuid())
+  code           String       @unique
+  description    String?
+  discountType   DiscountType
+  discountValue  Int
+  minOrderAmount BigInt       @default(0)
+  maxDiscount    BigInt?
+  usageLimit     Int          @default(100)
+  usedCount      Int          @default(0)
+  startDate      DateTime
+  endDate        DateTime
+  isActive       Boolean      @default(true)
+  isPublic       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+}
+
+model Shipment {
+  id           String         @id @default(cuid())
+  orderId      String         @unique
+  trackingCode String         @unique
+  provider     String         @default("GHN")
+  status       ShipmentStatus @default(READY_TO_PICK)
+  shippingFee  BigInt         @default(0)
+  rawLogs      Json[]         @default([])
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  order        Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+model Review {
+  id        String   @id @default(cuid())
+  productId String
+  userId    String
+  rating    Int
+  comment   String?
+  isHidden  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ReturnRequest {
+  id           String              @id @default(cuid())
+  orderId      String
+  userId       String
+  reason       String
+  status       ReturnRequestStatus @default(REQUESTED)
+  refundAmount BigInt              @default(0)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  order        Order               @relation(fields: [orderId], references: [id])
+  user         User                @relation(fields: [userId], references: [id])
+}
+
+model AdminAuditLog {
+  id           String   @id @default(cuid())
+  operationKey String   @unique
+  actorId      String
+  actorRole    String
+  action       String
+  entityType   String
+  entityId     String
+  afterState   Json?
+  createdAt    DateTime @default(now())
+}
